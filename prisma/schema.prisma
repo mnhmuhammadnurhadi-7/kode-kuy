@@ -18,6 +18,7 @@ model User {
   attempts     LessonAttempt[]
   completions  LessonCompletion[]
   activities   DailyActivity[]
+  rewardClaims RewardClaim[]
 }
 
 model UserProgress {
@@ -74,4 +75,27 @@ model DailyActivity {
 
   @@id([userId, activityDay])
   @@index([activityDay, xpEarned])
+}
+
+enum RewardSource {
+  VIDEO
+  INSTAGRAM
+  PREMIUM
+}
+
+enum PremiumRequestStatus {
+  PENDING
+}
+
+model RewardClaim {
+  id            String                @id @default(uuid()) @db.Char(36)
+  userId        String                @db.Char(36)
+  source        RewardSource
+  claimDay      DateTime              @db.Date
+  premiumStatus PremiumRequestStatus?
+  createdAt     DateTime              @default(now())
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, source, claimDay])
+  @@index([userId, claimDay])
 }

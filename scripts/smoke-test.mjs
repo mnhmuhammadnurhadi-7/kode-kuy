@@ -88,6 +88,79 @@ try {
   const storedUser = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
   assert.ok(storedUser?.passwordHash.startsWith("$2"), "Passwords must be stored as bcrypt hashes.");
 
+  const anonymousReward = await request("/api/hearts/recover", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "VIDEO" }),
+  });
+  assert.equal(anonymousReward.status, 401, "Heart rewards must require a session.");
+  const invalidReward = await request("/api/hearts/recover", {
+    method: "POST",
+    headers: { ...options.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "PAYMENT" }),
+  });
+  assert.equal(invalidReward.status, 400, "Unknown reward sources must be rejected.");
+  const fullReward = await request("/api/hearts/recover", {
+    method: "POST",
+    headers: { ...options.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "VIDEO" }),
+  });
+  assert.equal(fullReward.status, 409, "A full heart bar must not receive a reward.");
+  assert.equal(await prisma.rewardClaim.count({ where: { userId, source: "VIDEO" } }), 0, "A full heart bar must not consume a daily claim.");
+
+  await prisma.userProgress.update({ where: { userId }, data: { hearts: 0, heartUpdatedAt: new Date(Date.now() - 60 * 60 * 1000 - 1_000) } });
+  const hourlyRecovery = await request("/api/progress", options);
+  assert.equal((await json(hourlyRecovery)).hearts, 1, "One heart must recover after one server-clock hour.");
+  await prisma.userProgress.update({ where: { userId }, data: { hearts: 4, heartUpdatedAt: new Date(Date.now() - 3 * 60 * 60 * 1000) } });
+  const cappedRecovery = await request("/api/progress", options);
+  assert.equal((await json(cappedRecovery)).hearts, 5, "Elapsed recovery must never exceed five hearts.");
+  const afterCappedRecovery = await prisma.userProgress.findUnique({ where: { userId } });
+  assert.equal(afterCappedRecovery?.heartUpdatedAt, null, "A full heart bar must clear its recovery timer.");
+
+  await prisma.userProgress.update({ where: { userId }, data: { hearts: 2, heartUpdatedAt: new Date() } });
+  const premium = await request("/api/hearts/recover", {
+    method: "POST",
+    headers: { ...options.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "PREMIUM" }),
+  });
+  assert.equal(premium.status, 200);
+  const premiumBody = await json(premium);
+  assert.equal(premiumBody.progress.hearts, 5, "Premium demo must fill the heart bar.");
+  assert.equal(premiumBody.status, "PENDING", "Premium demo must remain pending admin validation.");
+  assert.equal(await prisma.rewardClaim.count({ where: { userId, source: "PREMIUM", premiumStatus: "PENDING" } }), 1);
+  await prisma.userProgress.update({ where: { userId }, data: { hearts: 2, heartUpdatedAt: new Date() } });
+  const repeatedPremium = await request("/api/hearts/recover", {
+    method: "POST",
+    headers: { ...options.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "PREMIUM" }),
+  });
+  assert.equal(repeatedPremium.status, 409, "Premium can only be claimed once per Jakarta day.");
+  assert.equal((await prisma.userProgress.findUnique({ where: { userId } }))?.hearts, 2, "A repeated premium claim must not restore hearts.");
+
+  await prisma.userProgress.update({ where: { userId }, data: { hearts: 1, heartUpdatedAt: new Date() } });
+  const instagramClaims = await Promise.all([
+    request("/api/hearts/recover", { method: "POST", headers: { ...options.headers, "Content-Type": "application/json" }, body: JSON.stringify({ source: "INSTAGRAM" }) }),
+    request("/api/hearts/recover", { method: "POST", headers: { ...options.headers, "Content-Type": "application/json" }, body: JSON.stringify({ source: "INSTAGRAM" }) }),
+  ]);
+  assert.deepEqual(instagramClaims.map((response) => response.status).sort(), [200, 409], "Concurrent duplicate claims must award at most once.");
+  assert.equal((await prisma.userProgress.findUnique({ where: { userId } }))?.hearts, 2, "Concurrent duplicate claims must add exactly one heart.");
+  assert.equal(await prisma.rewardClaim.count({ where: { userId, source: "INSTAGRAM" } }), 1, "Unique claim records must prevent duplicates.");
+
+  await prisma.userProgress.update({ where: { userId }, data: { hearts: 2, heartUpdatedAt: new Date() } });
+  const videoClaim = await request("/api/hearts/recover", {
+    method: "POST",
+    headers: { ...options.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "VIDEO" }),
+  });
+  assert.equal((await json(videoClaim)).progress.hearts, 3, "Video must add exactly one heart.");
+  const repeatedVideo = await request("/api/hearts/recover", {
+    method: "POST",
+    headers: { ...options.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "VIDEO" }),
+  });
+  assert.equal(repeatedVideo.status, 409, "Video can only be claimed once per Jakarta day.");
+  await prisma.userProgress.update({ where: { userId }, data: { hearts: 5, heartUpdatedAt: null } });
+
   const renamedUsername = `${username}_edit`;
   const profileUpdate = await request("/api/profile", {
     method: "PATCH",

@@ -1,7 +1,7 @@
 import type { UserProgress } from "@prisma/client";
 
 export const HEART_CAP = 5;
-export const HEART_INTERVAL_MS = 30 * 60 * 1000;
+export const HEART_INTERVAL_MS = 60 * 60 * 1000;
 
 export function jakartaDay(date: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -26,11 +26,13 @@ export function serializeProgress(progress: UserProgress, completedLessons: numb
     completedLessons,
     lastStudyDay: progress.lastStudyDay ? progress.lastStudyDay.toISOString().slice(0, 10) : null,
     lastHeartAt: progress.heartUpdatedAt?.getTime() ?? null,
+    serverNow: Date.now(),
   };
 }
 
 export function refreshHearts(hearts: number, heartUpdatedAt: Date | null, now: Date) {
-  if (hearts >= HEART_CAP || !heartUpdatedAt) return { hearts, heartUpdatedAt };
+  if (hearts >= HEART_CAP) return { hearts: HEART_CAP, heartUpdatedAt: null };
+  if (!heartUpdatedAt) return { hearts, heartUpdatedAt: now };
   const recovered = Math.floor((now.getTime() - heartUpdatedAt.getTime()) / HEART_INTERVAL_MS);
   if (recovered < 1) return { hearts, heartUpdatedAt };
   const nextHearts = Math.min(HEART_CAP, hearts + recovered);
